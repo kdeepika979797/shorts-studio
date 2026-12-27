@@ -1,0 +1,114 @@
+name: Generate Video
+
+on:
+  workflow_dispatch:
+    inputs:
+      prompt:
+        description: "Video prompt or topic"
+        required: true
+        type: string
+      duration:
+        description: "Target duration in seconds (15-300)"
+        default: "60"
+        type: string
+      aspect:
+        description: "Aspect ratio"
+        default: "9:16"
+        type: choice
+        options: ["9:16", "16:9"]
+      style:
+        description: "Visual style"
+        default: "cinematic"
+        type: choice
+        options: ["cinematic", "explainer", "anime", "facts"]
+      language:
+        description: "Narration language"
+        default: "English"
+        type: string
+      voice:
+        description: "edge-tts voice"
+        default: "en-US-AriaNeural"
+        type: string
+      mode:
+        description: "Visual engine mode"
+        default: "hybrid"
+        type: choice
+        options: ["hybrid", "no_gpu", "kaggle_ai"]
+      resolution:
+        description: "Output resolution"
+        default: "hd"
+        type: choice
+        options: ["hd", "draft"]
+
+permissions:
+  contents: write
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install FFmpeg & Fonts
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg fonts-dejavu-core
+
+      - name: Install Python dependencies
+        run: |
+          pip install -q -r pipeline/requirements.txt
+          if [ -n "${{ secrets.KAGGLE_USERNAME }}" ]; then pip install -q kaggle; fi
+
+      - name: Run Shorts Studio Pipeline
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
+          KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
+          KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          RELEASE_URL: https://github.com/${{ github.repository }}/releases/tag/video-${{ github.run_id }}
+        run: |
+          python pipeline/run_pipeline.py \
+            --prompt "${{ inputs.prompt }}" \
+            --duration "${{ inputs.duration }}" \
+            --aspect "${{ inputs.aspect }}" \
+            --style "${{ inputs.style }}" \
+            --language "${{ inputs.language }}" \
+            --voice "${{ inputs.voice }}" \
+            --mode "${{ inputs.mode }}" \
+            --resolution "${{ inputs.resolution }}" \
+            --output out
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: video-${{ github.run_id }}
+          path: |
+            out/final.mp4
+            out/captions.srt
+            out/storyboard.json
+            out/result.json
+          retention-days: 30
+
+      - name: Publish MP4 to GitHub Release (direct Android playback)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="video-${{ github.run_id }}"
+          TITLE=$(python -c "import json; print(json.load(open('out/result.json'))['title'])")
+          gh release create "$TAG" \
+            out/final.mp4 out/captions.srt out/storyboard.json out/result.json \
+            --title "$TITLE" \
+            --notes "Prompt: ${{ inputs.prompt }} | Duration: ${{ inputs.duration }}s | Aspect: ${{ inputs.aspect }}" \
+            --latest=false

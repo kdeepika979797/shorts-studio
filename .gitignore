@@ -1,0 +1,13 @@
+node_modules/
+dist/
+out/
+out_test/
+__pycache__/
+*.pyc
+.env
+.env.*
+!.env.example
+kaggle.json
+web/android/
+*.tsbuildinfo
+.DS_Store
